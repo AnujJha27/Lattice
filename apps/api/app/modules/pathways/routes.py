@@ -26,6 +26,13 @@ def _depth_info(metadata: dict) -> tuple[str, str | None]:
     return depth, {"beginner": "intermediate", "intermediate": "advanced"}.get(depth)
 
 
+def _concept_ids_to_remove(
+    pathway_concept_ids: set[uuid.UUID],
+    remaining_pathway_concept_ids: set[uuid.UUID],
+) -> set[uuid.UUID]:
+    return pathway_concept_ids - remaining_pathway_concept_ids
+
+
 @router.post("/pathways", response_model=PathwayOut, status_code=status.HTTP_202_ACCEPTED)
 async def create_pathway(
     payload: PathwayCreate,
@@ -105,49 +112,43 @@ async def delete_pathway(
     user: CurrentUser = CurrentUserDep,
     session: AsyncSession = Depends(get_session),
 ):
-    """Delete a pathway. Its sections/links cascade. Concepts that belong to
-    this pathway *and* have no life outside it (no edges, no other pathway,
-    no lessons) are deleted too — woven-in concepts survive in the Brain."""
+    """Delete a pathway and unlink concepts unique to it from this user's Brain."""
     from sqlalchemy import delete as sa_delete
-    from sqlalchemy import func, select
 
-    from app.db.models import Concept, ConceptEdge, Lesson
     pathway = (await session.execute(
         select(Pathway).where(Pathway.id == pathway_id, Pathway.user_id == user.id)
     )).scalar_one_or_none()
     if pathway is None:
         raise NotFound("pathway", pathway_id)
 
-    concept_ids = [
+    concept_ids = {
         row[0] for row in (await session.execute(
             select(PathwayConcept.concept_id).where(PathwayConcept.pathway_id == pathway_id)
         )).all()
-    ]
+    }
+
+    remaining_concept_ids = {
+        row[0] for row in (await session.execute(
+            select(PathwayConcept.concept_id)
+            .join(Pathway, Pathway.id == PathwayConcept.pathway_id)
+            .where(
+                Pathway.user_id == user.id,
+                Pathway.id != pathway_id,
+                PathwayConcept.concept_id.in_(concept_ids),
+            )
+        )).all()
+    } if concept_ids else set()
 
     await session.execute(sa_delete(Pathway).where(Pathway.id == pathway_id))
 
-    # Orphan sweep: concepts only this pathway was holding.
-    for concept_id in concept_ids:
-        in_other_pathway = (await session.execute(
-            select(func.count())
-            .select_from(PathwayConcept)
-            .where(PathwayConcept.concept_id == concept_id)
-        )).scalar() or 0
-        edge_count = (await session.execute(
-            select(func.count())
-            .select_from(ConceptEdge)
-            .where((ConceptEdge.source_id == concept_id) | (ConceptEdge.target_id == concept_id))
-        )).scalar() or 0
-        lesson_count = (await session.execute(
-            select(func.count())
-            .select_from(Lesson)
-            .where(Lesson.concept_id == concept_id)
-        )).scalar() or 0
-
-        if in_other_pathway == 0 and edge_count == 0 and lesson_count == 0:
-            await session.execute(
-                sa_delete(Concept).where(Concept.id == concept_id)
+    concepts_to_remove = _concept_ids_to_remove(concept_ids, remaining_concept_ids)
+    if concepts_to_remove:
+        await session.execute(
+            sa_delete(UserConcept).where(
+                UserConcept.user_id == user.id,
+                UserConcept.concept_id.in_(concepts_to_remove),
             )
+        )
 
     await session.commit()
 

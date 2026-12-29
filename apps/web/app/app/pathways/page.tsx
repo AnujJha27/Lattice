@@ -133,7 +133,7 @@ export default function PathwaysPage() {
                       <PathwayStatusBadge status={p.status} />
                       <button
                         onClick={() => {
-                          if (window.confirm(`Delete "${p.title}"? Concepts stay in your Brain.`)) {
+                          if (window.confirm(`Delete "${p.title}"? Concepts only in this pathway will be removed from your Brain; shared concepts will stay.`)) {
                             void remove.mutateAsync(p.id);
                           }
                         }}

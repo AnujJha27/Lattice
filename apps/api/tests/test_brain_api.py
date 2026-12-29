@@ -6,6 +6,7 @@ is provided.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 import uuid
@@ -128,6 +129,54 @@ def _create_concept(client: TestClient, headers: dict, name: str, **kwargs) -> d
     return response.json()
 
 
+def _create_pathways_with_concepts(
+    user_id: str,
+    pathway_concepts: list[list[str]],
+    edge: tuple[str, str] | None = None,
+) -> list[str]:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.core.config import get_settings
+    from app.db.models import ConceptEdge, Pathway, PathwayConcept
+    from app.db.models.concept import EdgeType
+    from app.db.models.learning import PathwayStatus
+
+    async def create() -> list[str]:
+        engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+        try:
+            factory = async_sessionmaker(engine, expire_on_commit=False)
+            async with factory() as session:
+                pathways = [
+                    Pathway(
+                        user_id=uuid.UUID(user_id),
+                        title=f"Delete test {index}",
+                        topic="delete test",
+                        status=PathwayStatus.READY,
+                    )
+                    for index in range(len(pathway_concepts))
+                ]
+                session.add_all(pathways)
+                await session.flush()
+                for pathway, concept_ids in zip(pathways, pathway_concepts, strict=True):
+                    session.add_all([
+                        PathwayConcept(pathway_id=pathway.id, concept_id=uuid.UUID(concept_id))
+                        for concept_id in concept_ids
+                    ])
+                if edge is not None:
+                    session.add(ConceptEdge(
+                        source_id=uuid.UUID(edge[0]),
+                        target_id=uuid.UUID(edge[1]),
+                        type=EdgeType.PREREQUISITE,
+                    ))
+                await session.commit()
+                return [str(pathway.id) for pathway in pathways]
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(create())
+
+
 class TestBrainFlow:
     def test_empty_brain(self, client: TestClient, auth: dict):
         # Fresh user → graph may be empty or have prior data; just check shape.
@@ -213,6 +262,33 @@ class TestBrainFlow:
         )
         assert response.status_code == 204, response.text
         assert response.content == b""
+
+
+class TestPathwayDeletion:
+    def test_removes_only_pathway_only_concepts_from_brain(self, client: TestClient, auth: dict):
+        profile = client.get("/api/users/me", headers=auth)
+        assert profile.status_code == 200, profile.text
+
+        unique = _create_concept(client, auth, f"Delete unique {uuid.uuid4().hex[:8]}")
+        shared = _create_concept(client, auth, f"Delete shared {uuid.uuid4().hex[:8]}")
+        pathways = _create_pathways_with_concepts(
+            profile.json()["id"],
+            [[unique["id"], shared["id"]], [shared["id"]]],
+            edge=(unique["id"], shared["id"]),
+        )
+
+        response = client.delete(f"/api/pathways/{pathways[0]}", headers=auth)
+        assert response.status_code == 204, response.text
+
+        graph = client.get("/api/brain/graph", headers=auth)
+        assert graph.status_code == 200, graph.text
+        brain_ids = {node["id"] for node in graph.json()["nodes"]}
+        assert unique["id"] not in brain_ids
+        assert shared["id"] in brain_ids
+
+        unique_detail = client.get(f"/api/concepts/{unique['id']}", headers=auth)
+        assert unique_detail.status_code == 200, unique_detail.text
+        assert unique_detail.json()["in_brain"] is False
 
 
 class TestLearningLoop:
