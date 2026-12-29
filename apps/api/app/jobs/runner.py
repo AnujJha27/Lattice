@@ -12,8 +12,9 @@ import httpx
 
 from app.core.logging import setup_logging
 from app.db import session as db_session
-from app.db.models import Job, Source
+from app.db.models import Job, Pathway, Source
 from app.db.models.job import JobStatus, JobType
+from app.db.models.learning import PathwayStatus
 from app.db.models.source import IngestStatus
 from app.jobs.handlers import (
     handle_lesson_generation,
@@ -80,6 +81,10 @@ async def run_job(job) -> None:
                     source = await session.get(Source, payload.get("source_id"))
                     if source is not None:
                         source.ingest_status = IngestStatus.FAILED
+                elif job_type == JobType.PATHWAY_GENERATION:
+                    pathway = await session.get(Pathway, payload.get("pathway_id"))
+                    if pathway is not None:
+                        pathway.status = PathwayStatus.FAILED
             else:
                 backoff = 90 if is_rate_limited else min(2 ** attempts * 5, 300)
                 attached.status = JobStatus.PENDING

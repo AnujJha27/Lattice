@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from app.db.models.job import JobStatus, JobType
+from app.db.models.learning import PathwayStatus
 from app.db.models.source import IngestStatus
 from app.jobs import handlers, runner
 from app.jobs.handlers import _source_fallback_url
@@ -57,6 +58,13 @@ class _RunnerSession:
         self.commits += 1
 
 
+class _PathwayJob(_ExpiringJob):
+    def __init__(self):
+        super().__init__()
+        self.type = JobType.PATHWAY_GENERATION
+        self.payload = {"pathway_id": str(uuid4())}
+
+
 @pytest.mark.asyncio
 async def test_failed_job_is_recorded_without_reading_expired_orm_fields(monkeypatch):
     job = _ExpiringJob()
@@ -104,6 +112,28 @@ async def test_permanent_http_failure_is_not_retried(monkeypatch):
 
     assert job.status == JobStatus.FAILED
     assert source.ingest_status == IngestStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_failed_pathway_job_marks_pathway_failed(monkeypatch):
+    job = _PathwayJob()
+    pathway = SimpleNamespace(status=PathwayStatus.GENERATING)
+    session = _RunnerSession(job, pathway)
+
+    async def fail_handler(_session, _payload):
+        raise RuntimeError("model failed")
+
+    @asynccontextmanager
+    async def session_context():
+        yield session
+
+    monkeypatch.setitem(runner.HANDLERS, "PATHWAY_GENERATION", fail_handler)
+    monkeypatch.setattr(runner.db_session, "session_factory", session_context)
+
+    await runner.run_job(job)
+
+    assert job.status == JobStatus.FAILED
+    assert pathway.status == PathwayStatus.FAILED
 
 
 class _HttpResponse:
