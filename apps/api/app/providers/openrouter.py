@@ -17,12 +17,13 @@ from app.providers.llm import LLMResponse
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
-# Verified free-tier pool, GLM-5.2-adjacent quality. Tested 2026-08:
-# all three return valid structured JSON. 100B+ MoE class only — no small models.
+# Current free-tier pool; 404s fall through when OpenRouter retires a model.
 DEFAULT_FALLBACKS = [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3-super-120b-a12b:free",
-    "minimax/minimax-m3:free",
+    "z-ai/glm-5.3:free",
+    "prime-intellect/intellect-4:free",
+    "particle-ai/particle-1:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
 ]
 
 
