@@ -76,9 +76,9 @@ class OpenRouterProvider:
                     response = await client.post(ENDPOINT, headers=self._headers(), json=body)
                     response.raise_for_status()
                 except httpx.HTTPStatusError as exc:
-                    # 429/5xx → try the next model in the pool; anything else
-                    # (400, 401, 404) is a real problem, fail immediately.
-                    if exc.response.status_code in (429, 500, 502, 503) and offset < len(self._pool) - 1:
+                    # A 404 means the configured model has no current endpoint;
+                    # try the next configured model before failing the job.
+                    if exc.response.status_code in (404, 429, 500, 502, 503) and offset < len(self._pool) - 1:
                         last_error = exc
                         continue
                     raise
