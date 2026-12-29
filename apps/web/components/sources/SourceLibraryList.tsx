@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { CheckCircle2, ExternalLink, FileText, RotateCcw, XCircle } from "lucide-react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useLibrary, useRetrySource } from "@/hooks/useSources";
+import { AsyncActionContent } from "@/components/ui/AsyncActionContent";
 import { ShimmerRows } from "@/components/ui/Shimmer";
 import { SOURCE_TYPE_LABELS, type SourceItem } from "@/types/sources";
 
@@ -54,6 +56,17 @@ export function SourceLibraryList() {
 function SourceRow({ source }: { source: SourceItem }) {
   const status = STATUS_META[source.ingest_status];
   const retry = useRetrySource();
+  const [retrySuccess, setRetrySuccess] = useState(false);
+
+  async function retrySource() {
+    try {
+      await retry.mutateAsync(source.id);
+      setRetrySuccess(true);
+      window.setTimeout(() => setRetrySuccess(false), 1_200);
+    } catch {
+      // The source row keeps its failed state so the user can retry again.
+    }
+  }
 
   return (
     <li className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
@@ -90,15 +103,17 @@ function SourceRow({ source }: { source: SourceItem }) {
 
       <div className="flex shrink-0 items-center gap-3">
         {source.ingest_status === "FAILED" && (
-          <button
-            onClick={() => retry.mutate(source.id)}
+          <motion.button
+            whileTap={{ scale: 0.92 }}
+            onClick={() => void retrySource()}
             disabled={retry.isPending}
             aria-label={`Retry ingesting ${source.title}`}
             className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)] transition-colors hover:text-[var(--accent)] disabled:opacity-50"
           >
-            <RotateCcw className="h-3 w-3" aria-hidden />
-            retry
-          </button>
+            <AsyncActionContent pending={retry.isPending} success={retrySuccess} pendingLabel="Retrying" successLabel="Restarted">
+              <><RotateCcw className="h-3 w-3" aria-hidden /> retry</>
+            </AsyncActionContent>
+          </motion.button>
         )}
         <StatusBadge status={status.label} tone={status.tone}
                      title={source.chunk_count ? `${source.chunk_count} indexed chunks` : undefined} />
@@ -127,6 +142,7 @@ function StatusBadge({
   tone: "ok" | "working" | "error";
   title?: string;
 }) {
+  const reducedMotion = useReducedMotion();
   return (
     <span
       title={title}
@@ -138,18 +154,29 @@ function StatusBadge({
             : "bg-[var(--accent-muted)] text-[var(--accent)]"
       }`}
     >
-      {tone === "ok" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
-      {tone === "error" && <XCircle className="h-3 w-3" aria-hidden />}
-      {tone === "working" && (
-        <span aria-hidden className="relative block h-1 w-7 overflow-hidden rounded-full bg-[rgba(201,169,97,0.18)]">
-          <motion.span
-            className="absolute inset-y-0 w-1/2 rounded-full bg-[var(--accent)]"
-            animate={{ x: ["-100%", "220%"] }}
-            transition={{ duration: 1.4, repeat: Infinity, ease: [0.45, 0, 0.55, 1] }}
-          />
-        </span>
-      )}
-      {status}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={status}
+          initial={{ opacity: 0, y: 3 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -3 }}
+          transition={{ duration: reducedMotion ? 0 : 0.18 }}
+          className="inline-flex items-center gap-1.5"
+        >
+          {tone === "ok" && <CheckCircle2 className="h-3 w-3" aria-hidden />}
+          {tone === "error" && <XCircle className="h-3 w-3" aria-hidden />}
+          {tone === "working" && (
+            <span aria-hidden className="relative block h-1 w-7 overflow-hidden rounded-full bg-[rgba(201,169,97,0.18)]">
+              <motion.span
+                className="absolute inset-y-0 w-1/2 rounded-full bg-[var(--accent)]"
+                animate={reducedMotion ? { x: "0%" } : { x: ["-100%", "220%"] }}
+                transition={{ duration: 1.4, repeat: reducedMotion ? 0 : Infinity, ease: [0.45, 0, 0.55, 1] }}
+              />
+            </span>
+          )}
+          {status}
+        </motion.span>
+      </AnimatePresence>
     </span>
   );
 }

@@ -36,7 +36,7 @@ export function CitedParagraph({
 }) {
   return (
     <p
-      className={`leading-8 text-[var(--text-primary)] ${serif ? "font-[var(--font-display)] text-[15px]" : "text-sm"}`}
+      className={`text-[var(--text-primary)] ${serif ? "font-[var(--font-display)] text-[17px] leading-[1.85] tracking-[0.005em]" : "text-sm leading-7"}`}
     >
       {text}
       {sourceIds.length > 0 && (
@@ -65,7 +65,7 @@ export function SourceChip({
       href={source.url ?? "#"}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex h-full items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 transition-colors duration-[var(--duration-fast)] hover:border-[var(--accent)]"
+      className="group flex h-full items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 transition-all duration-[var(--duration-fast)] hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-[0_0_18px_rgba(201,169,97,0.1)]"
     >
       <span className="mt-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-muted)] px-1 text-[9px] font-bold text-[var(--accent)]">
         {index}
@@ -76,7 +76,7 @@ export function SourceChip({
           {[...source.authors.slice(0, 2), source.publisher].filter(Boolean).join(" · ")}
         </span>
       </span>
-      <ExternalLink className="ml-auto mt-0.5 h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-hidden />
+      <ExternalLink className="ml-auto mt-0.5 h-3 w-3 shrink-0 text-[var(--text-muted)] transition-transform duration-[var(--duration-fast)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--accent)]" aria-hidden />
     </a>
   );
 }

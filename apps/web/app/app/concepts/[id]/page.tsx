@@ -2,11 +2,12 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { AlertTriangle, ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Maximize2, Minimize2, RefreshCw } from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { CitedParagraph } from "@/components/lessons/CitationMarker";
+import { CitedParagraph, SourceChip } from "@/components/lessons/CitationMarker";
+import { AsyncActionContent } from "@/components/ui/AsyncActionContent";
 import { useConcept, useGenerateLesson, useLesson } from "@/hooks/useLesson";
 import { MASTERY_COLORS } from "@/types/brain";
 
@@ -28,6 +29,11 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
   const concept = useConcept(id);
   const [queued, setQueued] = useState(false);
   const [generationStage, setGenerationStage] = useState(0);
+  const [generateSuccess, setGenerateSuccess] = useState(false);
+  const [regenerateSuccess, setRegenerateSuccess] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [readingProgress, setReadingProgress] = useState(0);
+  const reducedMotion = useReducedMotion();
   const lesson = useLesson(id, queued);
   const generate = useGenerateLesson(id);
 
@@ -54,6 +60,20 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
   const sections = showLesson?.content.sections ?? [];
   const hasSections = sections.length > 0;
 
+  useEffect(() => {
+    const updateProgress = () => {
+      const scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      setReadingProgress(scrollable > 0 ? Math.min(window.scrollY / scrollable, 1) : 0);
+    };
+    updateProgress();
+    window.addEventListener("scroll", updateProgress, { passive: true });
+    window.addEventListener("resize", updateProgress);
+    return () => {
+      window.removeEventListener("scroll", updateProgress);
+      window.removeEventListener("resize", updateProgress);
+    };
+  }, [showLesson]);
+
   // reset stepper when lesson changes
   useEffect(() => {
     setActiveSection(0);
@@ -61,6 +81,14 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
 
   return (
     <div className="relative min-h-screen">
+      {showLesson && (
+        <motion.div
+          aria-hidden
+          className="fixed left-0 top-0 z-50 h-0.5 w-full origin-left bg-[var(--accent)] shadow-[0_0_12px_rgba(201,169,97,0.8)]"
+          style={{ scaleX: readingProgress }}
+          transition={{ duration: reducedMotion ? 0 : 0.12 }}
+        />
+      )}
       <div className="relative mx-auto max-w-3xl p-4 sm:p-6 lg:p-14">
         <Link
           href="/app/pathways"
@@ -71,12 +99,27 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
 
         {/* Header */}
         <header className="mb-8">
-          <h1 className="atlas-title text-3xl">
-            {concept.data?.canonical_name ?? "Loading…"}
-          </h1>
-          <p className="mt-1 text-xs uppercase tracking-wider text-[var(--text-muted)]">
-            {concept.data?.domain ?? ""}
-          </p>
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h1 className="atlas-title text-3xl">
+                {concept.data?.canonical_name ?? "Loading…"}
+              </h1>
+              <p className="mt-1 text-xs uppercase tracking-wider text-[var(--text-muted)]">
+                {concept.data?.domain ?? ""}
+              </p>
+            </div>
+            {showLesson && (
+              <button
+                type="button"
+                onClick={() => setFocusMode((mode) => !mode)}
+                aria-pressed={focusMode}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                {focusMode ? <Minimize2 className="h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden />}
+                {focusMode ? "Exit focus" : "Focus reading"}
+              </button>
+            )}
+          </div>
           {concept.data && (
             <div
               role="progressbar"
@@ -103,8 +146,8 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
               <div className="absolute inset-0 rounded-full border border-[var(--border-subtle)]" />
               <motion.div
                 className="absolute inset-0"
-                animate={{ rotate: 360 }}
-                transition={{ duration: 3.2, repeat: Infinity, ease: "linear" }}
+                animate={reducedMotion ? { rotate: 0 } : { rotate: 360 }}
+                transition={{ duration: reducedMotion ? 0 : 3.2, repeat: reducedMotion ? 0 : Infinity, ease: "linear" }}
               >
                 <span
                   aria-hidden
@@ -120,14 +163,25 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
               Gathering source excerpts and writing an explanation that cites them.
               This takes 1–3 minutes for a full chapter.
             </p>
-            <p className="mt-4 font-mono text-[10px] uppercase tracking-widest text-[var(--accent)]" aria-live="polite">
-              {GENERATION_STAGES[generationStage]}
-            </p>
+            <div className="relative mt-4 h-4 w-full" aria-live="polite">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.p
+                  key={generationStage}
+                  initial={{ opacity: 0, y: 4, filter: "blur(4px)" }}
+                  animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                  exit={{ opacity: 0, y: -4, filter: "blur(4px)" }}
+                  transition={{ duration: reducedMotion ? 0 : 0.35 }}
+                  className="absolute inset-0 font-mono text-[10px] uppercase tracking-widest text-[var(--accent)]"
+                >
+                  {GENERATION_STAGES[generationStage]}
+                </motion.p>
+              </AnimatePresence>
+            </div>
             <div className="mt-6 h-1 w-56 overflow-hidden rounded-full bg-[var(--bg-raised)]">
               <motion.div
                 className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent"
-                animate={{ x: ["-120%", "320%"] }}
-                transition={{ duration: 1.8, repeat: Infinity, ease: [0.45, 0, 0.55, 1] }}
+                animate={reducedMotion ? { x: "0%" } : { x: ["-120%", "320%"] }}
+                transition={{ duration: reducedMotion ? 0 : 1.8, repeat: reducedMotion ? 0 : Infinity, ease: [0.45, 0, 0.55, 1] }}
               />
             </div>
           </div>
@@ -142,22 +196,34 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
               saved sources (discovering new ones if needed) and writes a
               chapter citing exactly those.
             </p>
-            <button
+            <motion.button
+              whileTap={{ scale: 0.97 }}
               onClick={async () => {
-                await generate.mutateAsync();
-                setQueued(true);
+                try {
+                  await generate.mutateAsync();
+                  setGenerateSuccess(true);
+                  window.setTimeout(() => {
+                    setGenerateSuccess(false);
+                    setQueued(true);
+                  }, 500);
+                } catch {
+                  // The mutation error is shown below the action.
+                }
               }}
-              disabled={concept.isPending}
+              disabled={concept.isPending || generate.isPending}
               className="btn-brass rounded-lg px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
             >
-              Generate grounded lesson
-            </button>
+              <AsyncActionContent pending={generate.isPending} success={generateSuccess} pendingLabel="Preparing lesson…" successLabel="Lesson queued">
+                Generate grounded lesson
+              </AsyncActionContent>
+            </motion.button>
+            {generate.isError && <p role="alert" className="mt-3 text-xs text-[var(--danger)]">Couldn&apos;t queue the lesson. Try again.</p>}
           </div>
         )}
 
         {/* Lesson body */}
         {showLesson && showLesson.content && (
-          <article className="space-y-8">
+          <article className={`lesson-reader space-y-10 ${focusMode ? "mx-auto max-w-2xl" : ""}`}>
             <div
               className={`inline-flex rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-wide ${
                 showLesson.grounding === "GENERATED"
@@ -315,6 +381,7 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
                     text={paragraph.text}
                     sourceIds={paragraph.source_ids}
                     sourcesByIdIndex={new Map(showLesson.sources.map((s) => [s.index, s]))}
+                    serif
                   />
                 ))}
               </section>
@@ -340,7 +407,7 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
                 </h2>
                 <ul className="space-y-3">
                   {showLesson.content.examples.map((ex, i) => (
-                    <li key={i} className="text-sm leading-7">
+                    <li key={i} className="font-[var(--font-display)] text-[17px] leading-8">
                       <span className="mr-2 font-mono text-[10px] text-[var(--accent)]">
                         {String(i + 1).padStart(2, "0")}
                       </span>
@@ -358,13 +425,13 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
                 </h2>
                 <ul className="space-y-3">
                   {showLesson.content.common_mistakes.map((m, i) => (
-                    <li key={i} className="text-sm leading-7">{m}</li>
+                    <li key={i} className="font-[var(--font-display)] text-[17px] leading-8">{m}</li>
                   ))}
                 </ul>
               </section>
             )}
 
-            {(showLesson.sources ?? []).length > 0 && (
+            {!focusMode && (showLesson.sources ?? []).length > 0 && (
               <section className="border-t border-[var(--border-subtle)] pt-8">
                 <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   Sources ({showLesson.sources.length})
@@ -372,43 +439,34 @@ export default function ConceptPage({ params }: { params: Promise<{ id: string }
                 <ul className="grid gap-2 sm:grid-cols-2">
                   {showLesson.sources.map((source, i) => (
                     <li key={source.source_id}>
-                      <a
-                        href={source.url ?? "#"}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex h-full items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 transition-colors duration-[var(--duration-fast)] hover:border-[var(--accent)]"
-                      >
-                        <span className="mt-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-muted)] px-1 text-[9px] font-bold text-[var(--accent)]">
-                          {i + 1}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-medium">{source.title}</span>
-                          <span className="block truncate text-[10px] text-[var(--text-muted)]">
-                            {[...source.authors.slice(0, 2), source.publisher].filter(Boolean).join(" · ")}
-                          </span>
-                        </span>
-                        <ExternalLink className="ml-auto mt-0.5 h-3 w-3 shrink-0 text-[var(--text-muted)]" aria-hidden />
-                      </a>
+                      <SourceChip index={i + 1} source={source} />
                     </li>
                   ))}
                 </ul>
               </section>
             )}
 
-            <QuizCard conceptId={id} />
+            {!focusMode && <QuizCard conceptId={id} />}
 
             <footer className="flex flex-wrap gap-2 border-t border-[var(--border-subtle)] pt-6">
-              <button
+              <motion.button
+                whileTap={{ scale: 0.97 }}
                 onClick={async () => {
-                  await generate.mutateAsync();
-                  setQueued(true);
+                  try {
+                    await generate.mutateAsync();
+                    setRegenerateSuccess(true);
+                    window.setTimeout(() => setRegenerateSuccess(false), 1_000);
+                  } catch {
+                    // The mutation state is enough to show the retryable error.
+                  }
                 }}
                 disabled={generate.isPending || queued}
                 className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${generate.isPending ? "animate-spin" : ""}`} aria-hidden />
-                Regenerate
-              </button>
+                <AsyncActionContent pending={generate.isPending} success={regenerateSuccess} pendingLabel="Regenerating…" successLabel="Regeneration queued">
+                  <><RefreshCw className="h-3.5 w-3.5" aria-hidden /> Regenerate</>
+                </AsyncActionContent>
+              </motion.button>
             </footer>
           </article>
         )}

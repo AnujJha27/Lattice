@@ -48,3 +48,15 @@ export function useDeletePathway() {
     },
   });
 }
+
+export function useRetryPathway() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<PathwaySummary>(`/pathways/${id}/retry`, { method: "POST" }),
+    onSuccess: (_pathway, id) => {
+      void queryClient.invalidateQueries({ queryKey: ["pathways"] });
+      void queryClient.invalidateQueries({ queryKey: ["pathways", id] });
+    },
+  });
+}

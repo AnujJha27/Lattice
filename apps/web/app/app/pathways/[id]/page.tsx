@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Shimmer, ShimmerRows } from "@/components/ui/Shimmer";
 import { PathwayStatusBadge } from "@/components/pathways/PathwayStatusBadge";
-import { useCreatePathway, usePathway } from "@/hooks/usePathways";
+import { AsyncActionContent } from "@/components/ui/AsyncActionContent";
+import { CountUp } from "@/components/ui/effects";
+import { useCreatePathway, usePathway, useRetryPathway } from "@/hooks/usePathways";
 import { useConceptDetail } from "@/hooks/useBrain";
 import { MASTERY_COLORS, type ConceptDetail } from "@/types/brain";
 
@@ -17,7 +19,19 @@ export default function PathwayPage({ params }: { params: Promise<{ id: string }
   const pathway = usePathway(id);
   const router = useRouter();
   const createPathway = useCreatePathway();
+  const retryPathwayMutation = useRetryPathway();
   const [selected, setSelected] = useState<string | null>(null);
+  const [retrySuccess, setRetrySuccess] = useState(false);
+
+  async function retryPathway() {
+    try {
+      await retryPathwayMutation.mutateAsync(id);
+      setRetrySuccess(true);
+      window.setTimeout(() => setRetrySuccess(false), 1_200);
+    } catch {
+      // The failed pathway remains visible so the user can try again.
+    }
+  }
 
   return (
     <div className="relative h-screen overflow-y-auto">
@@ -29,30 +43,46 @@ export default function PathwayPage({ params }: { params: Promise<{ id: string }
           <ArrowLeft className="h-4 w-4" aria-hidden /> All pathways
         </Link>
 
+        <AnimatePresence initial={false} mode="wait">
         {pathway.isPending && (
-          <>
+          <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Shimmer className="mb-4 h-9 w-2/3" />
             <ShimmerRows rows={3} rowClassName="h-32 rounded-2xl" />
-          </>
+          </motion.div>
         )}
 
         {pathway.isError && (
-          <p role="alert" className="text-sm text-[var(--danger)]">Failed to load this pathway.</p>
+          <motion.p key="error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} role="alert" className="text-sm text-[var(--danger)]">Failed to load this pathway.</motion.p>
         )}
 
         {pathway.data?.status === "GENERATING" && (
-          <GeneratingState title={pathway.data.title} />
+          <motion.div key="generating" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
+            <GeneratingState title={pathway.data.title} />
+          </motion.div>
         )}
 
         {pathway.data && pathway.data.status !== "GENERATING" && (
-          <>
+          <motion.div key={`${pathway.data.id}-${pathway.data.status}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
             <header className="mb-8">
               <div className="flex items-center gap-3">
                 <h1 className="atlas-title text-3xl">{pathway.data.title}</h1>
                 <PathwayStatusBadge status={pathway.data.status} />
+                {pathway.data.status === "FAILED" && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => void retryPathway()}
+                    disabled={retryPathwayMutation.isPending}
+                    className="rounded-md px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--danger)] transition-colors hover:bg-[rgba(207,102,121,0.12)] disabled:opacity-50"
+                  >
+                    <AsyncActionContent pending={retryPathwayMutation.isPending} success={retrySuccess} pendingLabel="Retrying" successLabel="Restarted">
+                      Retry
+                    </AsyncActionContent>
+                  </motion.button>
+                )}
               </div>
               <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-                {pathway.data.concept_count} concepts · {pathway.data.section_count} sections
+                <CountUp value={pathway.data.concept_count} /> concepts · <CountUp value={pathway.data.section_count} /> sections
                 {pathway.data.skipped_edges > 0 &&
                   ` · ${pathway.data.skipped_edges} circular prerequisite(s) dropped`}
               </p>
@@ -60,7 +90,13 @@ export default function PathwayPage({ params }: { params: Promise<{ id: string }
 
             <ol className="space-y-8">
               {pathway.data.sections.map((section) => (
-                <li key={section.id} aria-label={`Section ${section.position + 1}: ${section.title}`}>
+                <motion.li
+                  key={section.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: section.position * 0.06, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                  aria-label={`Section ${section.position + 1}: ${section.title}`}
+                >
                   <div className="mb-3 flex items-baseline gap-3">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-muted)] text-xs font-bold text-[var(--accent)]">
                       {section.position + 1}
@@ -104,7 +140,7 @@ export default function PathwayPage({ params }: { params: Promise<{ id: string }
                       </li>
                     ))}
                   </ul>
-                </li>
+                </motion.li>
               ))}
             </ol>
             {pathway.data.status === "READY" && pathway.data.next_depth && (
@@ -114,7 +150,8 @@ export default function PathwayPage({ params }: { params: Promise<{ id: string }
                 <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--text-secondary)]">
                   Keep this topic and build on the route you just finished with more concepts, applications, and harder prerequisites.
                 </p>
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
                   onClick={async () => {
                     const next = await createPathway.mutateAsync({
                       topic: pathway.data!.topic ?? pathway.data!.title,
@@ -125,12 +162,15 @@ export default function PathwayPage({ params }: { params: Promise<{ id: string }
                   disabled={createPathway.isPending}
                   className="btn-brass mt-5 rounded-md px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
                 >
-                  {createPathway.isPending ? "Charting next route…" : `Continue to ${pathway.data.next_depth} →`}
-                </button>
+                  <AsyncActionContent pending={createPathway.isPending} success={false} pendingLabel="Charting next route…" successLabel="Charted">
+                    {`Continue to ${pathway.data.next_depth} →`}
+                  </AsyncActionContent>
+                </motion.button>
               </section>
             )}
-          </>
+          </motion.div>
         )}
+        </AnimatePresence>
       </div>
 
       {selected && <ConceptSidePanel conceptId={selected} onClose={() => setSelected(null)} />}
@@ -147,6 +187,7 @@ const GENERATING_STEPS = [
 
 function GeneratingState({ title }: { title: string }) {
   const [step, setStep] = useState(0);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     const timer = setInterval(() => setStep((s) => (s + 1) % GENERATING_STEPS.length), 2800);
@@ -159,8 +200,8 @@ function GeneratingState({ title }: { title: string }) {
         <div className="absolute inset-0 rounded-full border border-[var(--border-subtle)]" />
         <motion.div
           className="absolute inset-0"
-          animate={{ rotate: 360 }}
-          transition={{ duration: 3.2, repeat: Infinity, ease: "linear" }}
+          animate={reducedMotion ? { rotate: 0 } : { rotate: 360 }}
+          transition={{ duration: reducedMotion ? 0 : 3.2, repeat: reducedMotion ? 0 : Infinity, ease: "linear" }}
         >
           <span
             aria-hidden
@@ -184,7 +225,7 @@ function GeneratingState({ title }: { title: string }) {
             initial={{ opacity: 0, filter: "blur(4px)" }}
             animate={{ opacity: 1, filter: "blur(0px)" }}
             exit={{ opacity: 0, filter: "blur(4px)" }}
-            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: reducedMotion ? 0 : 0.5, ease: [0.22, 1, 0.36, 1] }}
             className="absolute inset-0 font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--accent)]"
           >
             {GENERATING_STEPS[step]}
@@ -196,8 +237,8 @@ function GeneratingState({ title }: { title: string }) {
         <motion.div
           className="h-full w-1/2 bg-[var(--accent)]"
           style={{ filter: "blur(0.5px)" }}
-          animate={{ x: ["-100%", "200%"] }}
-          transition={{ duration: 2.2, repeat: Infinity, ease: [0.4, 0, 0.6, 1] }}
+          animate={reducedMotion ? { x: "0%" } : { x: ["-100%", "200%"] }}
+          transition={{ duration: reducedMotion ? 0 : 2.2, repeat: reducedMotion ? 0 : Infinity, ease: [0.4, 0, 0.6, 1] }}
         />
       </div>
     </div>

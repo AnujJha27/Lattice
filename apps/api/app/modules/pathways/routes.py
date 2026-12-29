@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import CurrentUser, CurrentUserDep
-from app.core.errors import NotFound
+from app.core.errors import AppError, NotFound
 from app.db.models import Concept, Pathway, PathwayConcept, PathwaySection, UserConcept
 from app.db.models.learning import PathwayStatus
 from app.db.session import get_session
@@ -31,6 +31,16 @@ def _concept_ids_to_remove(
     remaining_pathway_concept_ids: set[uuid.UUID],
 ) -> set[uuid.UUID]:
     return pathway_concept_ids - remaining_pathway_concept_ids
+
+
+def _prepare_pathway_retry(pathway: Pathway) -> dict[str, str]:
+    if pathway.status != PathwayStatus.FAILED:
+        raise ValueError("Only failed pathways can be retried")
+    pathway.status = PathwayStatus.GENERATING
+    return {
+        "pathway_id": str(pathway.id),
+        "target_depth": str(pathway.generation_metadata.get("target_depth", "beginner")),
+    }
 
 
 @router.post("/pathways", response_model=PathwayOut, status_code=status.HTTP_202_ACCEPTED)
@@ -151,6 +161,35 @@ async def delete_pathway(
         )
 
     await session.commit()
+
+
+@router.post("/pathways/{pathway_id}/retry", response_model=PathwayOut, status_code=status.HTTP_202_ACCEPTED)
+async def retry_pathway(
+    pathway_id: uuid.UUID,
+    user: CurrentUser = CurrentUserDep,
+    session: AsyncSession = Depends(get_session),
+):
+    pathway = (await session.execute(
+        select(Pathway).where(Pathway.id == pathway_id, Pathway.user_id == user.id)
+    )).scalar_one_or_none()
+    if pathway is None:
+        raise NotFound("pathway", pathway_id)
+
+    try:
+        payload = _prepare_pathway_retry(pathway)
+    except ValueError as exc:
+        raise AppError("pathway_not_failed", str(exc), status_code=status.HTTP_409_CONFLICT) from exc
+
+    from app.jobs.queue import enqueue_job
+
+    await enqueue_job(session, "PATHWAY_GENERATION", payload)
+    await session.commit()
+    depth, next_depth = _depth_info(pathway.generation_metadata)
+    return PathwayOut(
+        id=str(pathway.id), title=pathway.title, topic=pathway.topic,
+        status=pathway.status.value, created_at=pathway.created_at,
+        target_depth=depth, next_depth=next_depth,
+    )
 
 
 @router.get("/pathways/{pathway_id}", response_model=PathwayDetail)
